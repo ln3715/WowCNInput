@@ -1,5 +1,5 @@
 <Bindings>
     <Binding name="TOGGLEWOWCNINPUT" header="WOWCNINPUT">
-        WowCNInput_Toggle()
+        WowCNForever_Toggle()
     </Binding>
 </Bindings>

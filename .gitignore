@@ -3,3 +3,6 @@
 .trae
 .git-commit-template
 Tool
+
+# Local generated package
+/dist/

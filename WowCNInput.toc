@@ -1,21 +1,19 @@
-## Interface: 11200
-## Title: WowCNInput
-## Title-zhCN: |CFF33AAFF[辅助]|R中文输入插件 |cff7fff7f<WowCNInput>|r
-## Author: Wigmox
-# x-release-please-start-version
-## Version: 0.2.0
-# x-release-please-end
-## Notes: Chinese Input Method
-## Notes-zhCN: WoW 中文输入插件
+## Interface: 16001
+## Title: WowCNInput - Forever
+## Title-zhCN: WowCNInput 无限服中文输入
+## Author: Wigmox; Forever adaptation by ln3715
+## Version: 0.3.0-forever.1
+## Notes: Manual chat-only Chinese input, Ziranma Shuangpin by default
+## Notes-zhCN: 仅手动聊天框输入；默认自然码双拼，全拼可选
 ## DefaultState: Enabled
 ## LoadOnDemand: 0
-## SavedVariables: WowCNInputDB
+## SavedVariables: WowCNForeverSettings
 
-# 核心配置
-Core\Core.xml
-
-# 词库文件
-Dict\Dict.xml
-
-# UI 定义
-Core\UI.xml
+Forever\Engine.lua
+Forever\Syllables.lua
+Dict\Pinyin\Pinyin_Base_Dict.lua
+Dict\Pinyin\Pinyin_Wow_Dict.lua
+Dict\Pinyin\Pinyin_Daily_Dict.lua
+Dict\Pinyin\Pinyin_Letter_Dict.lua
+Forever\Composer.lua
+Forever\Chat.lua
