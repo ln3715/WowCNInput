@@ -53,3 +53,12 @@
 新版只追加 OnChar hook，与已有 OnTextChanged hook 协调：手工分页确认后仅去除实际追加的分页键，支持 - / = / +；OnChar 与 OnTextChanged 谁先发生都可合并为一次操作，必要时下一帧确认。用户字符已到但游标仍处于原末尾、原生输入长度满、随后程序回调或重复通知均可处理。无有效候选、英文模式、程序写入和粘贴、中间编辑均保留原行为。操作不改变焦点、不发言、不调用库存、按键模拟或原生输入绑定。候选的内部整句排序和分段保持不变，只去掉可见标签。
 
 实际词库 ceui（自然码 测试）有16条、两页，第1页首候选“测试”、第2页“测”；ni 有23条、三页，用于证明一次按键只翻一页。Lua 5.1 离线验证 67 引擎断言、两套现代 API mock（每套 428 断言），共 923/923，通过9项运行 Lua 文件的 TOC/禁用 API 静态检查。既覆盖聊天，也覆盖用户已实测有候选的组合背包。新版真实按键仍需用户自行 /reload 后验证。
+
+
+## 0.3.0-forever.4 用户反馈：去除双列交错
+
+参考成熟 [Fcitx 5 Classic UI](https://fcitx-im.org/wiki/Special:MyLanguage/Fcitx_5_Theme) 的候选窗：水平列表连续排列，垂直列表单列排列，按文本测量加边距定大小。现服公开 [SimpleFontStringAPIDocumentation.lua](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_APIDocumentationGenerated/SimpleFontStringAPIDocumentation.lua) 明确包含 GetFont、GetStringHeight、GetStringWidth、GetUnboundedStringWidth、SetWordWrap、SetNonSpaceWrap 与 SetJustifyV；使用这些原生字体接口测量候选/拼音，使用保守备用计量，不缩字体。
+
+独立纯几何模块 Forever/CandidateLayout.lua 以自然候选顺序计算每页最多 5 项、短词水平单行或长整句/宽度不足时单列竖排；无双列交错。页内数字 1–5、空格，其他数字不选择隐藏词。长句在窄宽度换行，而非截断；候选窗仅按内容需要定宽/高，原生组合背包优先停在外侧。首选青色高亮、拼音、模式、页码和翻页提示均保留，不修改游戏其他布局。
+
+真实 ceui 16 候选现在为 5/5/5/1（4页），各页首项分别“测试、策是、测、恻”；ni 23候选为5页。Lua 5.1 离线 77 引擎断言和两套原生 UI/几何模拟各786断言（共1649/1649）：逐页、边界、1–5、6/0、全部 .3 翻页回调顺序、单行几何与单列顺序、不重叠、长句换行及组合背包外侧放置均通过。真实客户端的最终布局和字体测量仍需用户手工 /reload 验证。

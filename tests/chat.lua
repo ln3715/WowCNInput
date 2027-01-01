@@ -6,6 +6,7 @@ dofile("Forever/Syllables.lua")
 dofile("Forever/StaticWeights.lua")
 for _, name in ipairs({"Base","Wow","Daily","Letter"}) do dofile("Dict/Pinyin/Pinyin_"..name.."_Dict.lua") end
 dofile("Forever/Composer.lua")
+dofile("Forever/CandidateLayout.lua")
 local count=0
 local function expect(condition,label)
     count=count+1
@@ -20,7 +21,37 @@ local function nextFrame()
 end
 local methods={}
 local noop=function() end
-for _,key in ipairs({"SetSize","SetFrameStrata","SetAllPoints","SetColorTexture","SetPoint","SetJustifyH","ClearAllPoints","SetWidth","SetTextColor"}) do methods[key]=noop end
+for _,key in ipairs({"SetFrameStrata","SetAllPoints","SetColorTexture","SetJustifyH","SetJustifyV","SetClampedToScreen"}) do methods[key]=noop end
+methods.SetSize=function(s,w,h) s.width=w; s.height=h end
+methods.SetWidth=function(s,w) s.width=w end
+methods.SetHeight=function(s,h) s.height=h end
+methods.ClearAllPoints=function(s) s.points={} end
+methods.SetPoint=function(s,point,relative,relativePoint,x,y)
+    s.points=s.points or {}; s.points[#s.points+1]={point=point,relative=relative,relativePoint=relativePoint,x=x,y=y}
+end
+methods.SetTextColor=function(s,r,g,b) s.color={r,g,b} end
+methods.SetWordWrap=function(s,v) s.wrap=v end
+methods.SetNonSpaceWrap=function(s,v) s.nonSpaceWrap=v end
+methods.GetFont=function() return "MockChineseFont",12 end
+local function textMetrics(text)
+    local raw=text:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+    local width,count=0,0
+    for i=1,#raw do
+        local b=raw:byte(i)
+        if b<128 then width=width+(b==32 and 4 or 7); count=count+1
+        elseif b>=192 then width=width+12; count=count+1 end
+    end
+    return width,count
+end
+methods.GetStringWidth=function(s) local width=textMetrics(s:GetText()); return width end
+methods.GetUnboundedStringWidth=methods.GetStringWidth
+methods.GetStringHeight=function(s)
+    local w,count=textMetrics(s:GetText())
+    if s.wrap and s.width and s.width>0 and w>s.width then
+        return 14*math.ceil(count/math.max(1,math.floor(s.width/12)))
+    end
+    return 14
+end
 methods.Show=function(s) s.shown=true end
 methods.SetShown=function(s,value) s.shown=value end
 methods.Hide=function(s) s.shown=false end
@@ -68,7 +99,7 @@ local function object(kind,name)
 end
 methods.CreateTexture=function() return object("Texture") end
 methods.CreateFontString=function() return object("FontString") end
-function CreateFrame(kind,name,parent) return object(kind,name) end
+function CreateFrame(kind,name,parent) local o=object(kind,name); o.parent=parent; return o end
 UIParent=object("Frame")
 DEFAULT_CHAT_FRAME=object("Frame")
 SlashCmdList={}
@@ -206,19 +237,23 @@ expect(two:GetText()=="nihk","temporary chat does not mutate prior chat")
 local function displayedPage(box, code, p, total)
     expect(box:GetText()==code and box:HasFocus() and WowCNForeverCandidateFrame.shown,
            "page retains text, focus, and popup "..p.."/"..total)
-    local found, firstLabel=false,nil
+    local found=false; local visible={}
     local expected=tostring(p).."/"..tostring(total)
     for _, obj in ipairs(objects) do
-        if obj.kind=="FontString" and obj:GetText()==expected then found=true end
+        if obj.kind=="FontString" and obj.shown~=false and obj:GetText()==expected then found=true end
         if obj.kind=="Button" and obj.shown then
             local label=obj.text:GetText()
             expect(not label:find("[整句]",1,true),"sentence label hidden")
-            if not firstLabel then firstLabel=label end
+            visible[#visible+1]=obj
         end
     end
     expect(found,"visible page label "..expected)
     local list=WowCNForever.candidates(code,"ziranma")
-    expect(firstLabel=="1. "..list[(p-1)*10+1].text,"actual page first candidate")
+    local n=math.min(WowCNForever.PAGE_SIZE,#list-(p-1)*WowCNForever.PAGE_SIZE)
+    expect(#visible==n,"exact candidate count for page")
+    for i,button in ipairs(visible) do
+        expect(button.text:GetText()==i..". "..list[(p-1)*WowCNForever.PAGE_SIZE+i].text,"candidate order/number "..i)
+    end
 end
 local function nativePage(box, key, order, userInput, lag, inserted, flush)
     local previous=box:GetText()
@@ -236,51 +271,59 @@ end
 local function checkPaging(box, isBag)
     local originalChar=box.scripts.OnChar
     box:SetText(""); typeKeys(box,"ceui")
-    displayedPage(box,"ceui",1,2)
+    displayedPage(box,"ceui",1,4)
     nativePage(box,"+","text-first",true,true,true)
-    displayedPage(box,"ceui",2,2)
+    displayedPage(box,"ceui",2,4)
     box:Fire("OnTextChanged",false) -- native duplicate notification after restore
-    displayedPage(box,"ceui",2,2)
+    displayedPage(box,"ceui",2,4)
     nativePage(box,"=","char-first",true,true,true)
-    displayedPage(box,"ceui",2,2)
+    displayedPage(box,"ceui",3,4)
+    nativePage(box,"+","char-first",true,true,true)
+    displayedPage(box,"ceui",4,4)
+    nativePage(box,"+","text-first",true,true,true)
+    displayedPage(box,"ceui",4,4)
     nativePage(box,"-","char-first",true,true,true)
-    displayedPage(box,"ceui",1,2)
+    displayedPage(box,"ceui",3,4)
     nativePage(box,"-","text-first",true,true,true)
-    displayedPage(box,"ceui",1,2)
+    displayedPage(box,"ceui",2,4)
+    nativePage(box,"-","text-first",true,true,true)
+    displayedPage(box,"ceui",1,4)
+    nativePage(box,"-","text-first",true,true,true)
+    displayedPage(box,"ceui",1,4)
     nativePage(box,"=","text-first",false,true,true)
-    displayedPage(box,"ceui",2,2)
+    displayedPage(box,"ceui",2,4)
     nativePage(box,"-","char-first",false,true,true)
-    displayedPage(box,"ceui",1,2)
+    displayedPage(box,"ceui",1,4)
     -- Native max-letter limit: the actual OnChar still conveys a manual key.
     nativePage(box,"+","text-first",true,false,false)
-    displayedPage(box,"ceui",2,2)
+    displayedPage(box,"ceui",2,4)
     if isBag then expect(box.nativeFilter=="ceui","native filter final contains no paging symbol") end
     typeKeys(box,"1")
-    expect(box:GetText()=="测ui","select real page-2 candidate")
+    expect(box:GetText()=="策是","select real page-2 candidate")
     expect(box.scripts.OnChar==originalChar,"native OnChar unchanged")
-    -- Three pages distinguish genuine one-key turns from accidental doubles.
+    -- Five pages distinguish genuine one-key turns from accidental doubles.
     box:SetText(""); typeKeys(box,"ni")
-    displayedPage(box,"ni",1,3)
+    displayedPage(box,"ni",1,5)
     nativePage(box,"=","text-first",true,true,true)
-    displayedPage(box,"ni",2,3)
+    displayedPage(box,"ni",2,5)
     nativePage(box,"+","char-first",true,true,true)
-    displayedPage(box,"ni",3,3)
+    displayedPage(box,"ni",3,5)
     nativePage(box,"-","text-first",true,true,true)
-    displayedPage(box,"ni",2,3)
+    displayedPage(box,"ni",2,5)
     -- UserInput-only fallback and delayed duplicate OnChar.
     box:SetText(""); typeKeys(box,"ni")
     nativePage(box,"+","no-char",true,true,true)
-    displayedPage(box,"ni",2,3)
+    displayedPage(box,"ni",2,5)
     box:Fire("OnChar","+")
-    displayedPage(box,"ni",2,3)
+    displayedPage(box,"ni",2,5)
     nextFrame()
     nativePage(box,"-","no-char",true,true,true)
-    displayedPage(box,"ni",1,3)
+    displayedPage(box,"ni",1,5)
     -- Consecutive physical changes before a fallback runs.
     nativePage(box,"=","no-char",true,true,true,false)
     nativePage(box,"+","no-char",true,true,true,false)
     nextFrame()
-    displayedPage(box,"ni",3,3)
+    displayedPage(box,"ni",3,5)
     -- A letter immediately following a pending page must not be lost.
     box:SetText(""); typeKeys(box,"ni")
     nativePage(box,"=","no-char",true,true,true,false)
@@ -305,7 +348,90 @@ local function checkPaging(box, isBag)
     expect(box:GetText()=="ceui+-=" and not WowCNForeverCandidateFrame.shown,"English mode symbols native")
     SlashCmdList.WOWCNFOREVER("sp")
 end
-activate(one); checkPaging(one,false)
+
+local function candidateButtons()
+    local result={}
+    for _,obj in ipairs(objects) do if obj.kind=="Button" and obj.shown then result[#result+1]=obj end end
+    return result
+end
+local function geometry(vertical,expectedCount)
+    local visible=candidateButtons()
+    local panel=WowCNForeverCandidateFrame
+    expect(#visible==expectedCount,"geometry candidate count")
+    local prev
+    for _,button in ipairs(visible) do
+        local point=button.points[1]
+        expect(point.relative==panel and point.point=="TOPLEFT","candidate uses own popup")
+        expect(point.x>=0 and point.x+button.width<=panel.width,"candidate width inside popup")
+        expect(point.y<0 and -point.y+button.height<=panel.height,"candidate height inside popup")
+        expect(button.text.wrap==vertical and button.text.nonSpaceWrap==vertical,"vertical wraps, horizontal does not")
+        if prev then
+            if vertical then
+                expect(point.x==prev.points[1].x and point.y<=prev.points[1].y-prev.height,"single-column vertical order with no overlap")
+            else
+                expect(point.y==prev.points[1].y and point.x>=prev.points[1].x+prev.width,"single-row horizontal order with no overlap")
+            end
+        end
+        prev=button
+    end
+    if visible[1] then
+        local f=visible[1].text
+        expect(f.color and f.color[1]==0.4 and f.color[2]==0.87,"first choice retains highlight")
+    end
+    return visible
+end
+local function checkLayout(box,isBag)
+    local panel=WowCNForeverCandidateFrame
+    local sw=UIParent.width; UIParent.width=1920
+    box:SetText(""); typeKeys(box,"ceui")
+    displayedPage(box,"ceui",1,4)
+    geometry(false,5)
+    expect(panel.width<500 and panel.height<100,"short horizontal row compact")
+    print(string.format("layout %s short: horizontal 5, %.0fx%.0f",isBag and "bag" or "chat",panel.width,panel.height))
+    if isBag then
+        expect(panel.points[1].relative==ContainerFrameCombinedBags and panel.points[1].point=="TOPRIGHT","popup outside native bag region")
+    end
+    -- Last page contains only one candidate, still horizontally listed without
+    -- five empty boxes and without forced grid dimensions.
+    nativePage(box,"=","text-first",true,false,true)
+    nativePage(box,"=","text-first",true,false,true)
+    nativePage(box,"=","text-first",true,false,true)
+    displayedPage(box,"ceui",4,4)
+    geometry(false,1)
+    -- Fifth is selectable; 6/0 are not invisible candidate shortcuts.
+    box:SetText(""); typeKeys(box,"ceui5")
+    expect(box:GetText()=="册是","fifth candidate selection")
+    box:SetText(""); typeKeys(box,"ceui6")
+    expect(box:GetText()=="ceui6" and not panel.shown,"six remains literal")
+    box:SetText(""); typeKeys(box,"ceui0")
+    expect(box:GetText()=="ceui0" and not panel.shown,"zero remains literal")
+    -- Constrain available width so five short words no longer fit.
+    if isBag then
+        ContainerFrameCombinedBags.left=170; ContainerFrameCombinedBags.right=480; UIParent.width=640
+    else UIParent.width=220 end
+    box:SetText(""); typeKeys(box,"ceui")
+    local vertical=geometry(true,5)
+    expect(panel.width<= (isBag and 158 or 204),"vertical popup remains within available width")
+    print(string.format("layout %s narrow: vertical 5, %.0fx%.0f",isBag and "bag" or "chat",panel.width,panel.height))
+    if isBag then
+        expect(panel.points[1].relative==ContainerFrameCombinedBags and panel.points[1].point=="TOPRIGHT","narrow vertical popup rests outside bag")
+        ContainerFrameCombinedBags.left=nil; ContainerFrameCombinedBags.right=nil
+    else
+        UIParent.width=1920
+        box:SetText(""); typeKeys(box,"womfyiqiqudafubf")
+        vertical=geometry(true,5)
+        expect(vertical[1].text:GetText()=="1. 我们一起去打副本","long sentence first choice complete")
+        UIParent.width=220
+        box:SetText(""); typeKeys(box,"womfyiqiqudafubfjntmwjuhyiqidafubf")
+        vertical=geometry(true,5)
+        expect(#WowCNForever.candidates("womfyiqiqudafubfjntmwjuhyiqidafubf","ziranma")[1].text>30
+            and vertical[1].height>18 and vertical[1].text.wrap,"very long sentence wraps into full-height vertical row")
+    end
+    UIParent.width=sw
+    box:SetText("")
+end
+
+activate(one); checkPaging(one,false); checkLayout(one,false)
 expect(nativeEnter==1,"paging never sends or presses Enter")
 
 -- Exact native combined bag search, not a generic EditBox or bank.
@@ -336,7 +462,7 @@ expect(bag.nativeHide and bag:GetText()=="" and bag.nativeFilter=="" and not Wow
 bag.shown=true; bag:Fire("OnShow")
 typeKeys(bag,"nihk ")
 expect(bag:GetText()=="你好","bag reopen")
-checkPaging(bag,true)
+checkPaging(bag,true); checkLayout(bag,true)
 expect(nativeEnter==1,"bag paging never invokes native Enter")
 bag.focus=false; bag:Fire("OnEditFocusLost")
 bag.parent=ContainerFrame1; bag:SetText("")

@@ -4,6 +4,7 @@ WowCNForever = { dictionaries = {}, natural = {} }
 local M = WowCNForever
 M.MAX_CODE = 64
 M.MAX_CANDIDATES = 100
+M.PAGE_SIZE = 5 -- one ordered candidate row, or five ordered vertical rows
 
 -- v3 upstream dictionaries call this at load time. No user dictionary.
 function WowCNDB_RegisterDict(name, data, metadata)

@@ -31,7 +31,7 @@ function C:mode(enabled, scheme)
     self:clear()
 end
 function C:pageCount()
-    return math.max(1, math.ceil(#self.candidates / 10))
+    return math.max(1, math.ceil(#self.candidates / M.PAGE_SIZE))
 end
 -- Paging keys are controls only while a real candidate composition exists.
 -- "+" is the user's shifted "="; neither spelling changes the query.
@@ -69,7 +69,8 @@ function C:turnPages(keys,text,cursor,allowUninserted)
     return base
 end
 function C:select(index, currentText, trigger)
-    local candidate = self.candidates[(self.page-1)*10+index]
+    if type(index)~="number" or index%1~=0 or index<1 or index>M.PAGE_SIZE then return nil end
+    local candidate = self.candidates[(self.page-1)*M.PAGE_SIZE+index]
     if not self.prefix or not candidate then return nil end
     local expected = self.prefix .. self.code .. (trigger or "")
     if currentText ~= expected then self:begin(currentText); return nil end
@@ -123,8 +124,7 @@ function C:change(text, cursor, userInput)
         return nil
     end
     if self.prefix and #self.candidates > 0 then
-        local index = char==" " and 1 or (char:match("^%d$") and tonumber(char) or nil)
-        if index==0 then index=10 end
+        local index = char==" " and 1 or (char:match("^[1-5]$") and tonumber(char) or nil)
         if index then
             local result = self:select(index,text,char)
             if result then return result end

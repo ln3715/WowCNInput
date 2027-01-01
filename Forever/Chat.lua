@@ -10,7 +10,7 @@ local busy=false
 local pendingPage, latePage
 
 local panel=CreateFrame("Frame", "WowCNForeverCandidateFrame", UIParent)
-panel:SetSize(500, 154)
+panel:SetSize(240, 70)
 panel:SetFrameStrata("TOOLTIP")
 if panel.SetClampedToScreen then panel:SetClampedToScreen(true) end
 panel:Hide()
@@ -18,17 +18,14 @@ local bg=panel:CreateTexture(nil,"BACKGROUND")
 bg:SetAllPoints(panel)
 bg:SetColorTexture(0.05,0.05,0.08,0.93)
 local title=panel:CreateFontString(nil,"OVERLAY","GameFontNormal")
-title:SetPoint("TOPLEFT",panel,"TOPLEFT",10,-8)
 local pageLabel=panel:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-pageLabel:SetPoint("TOPRIGHT",panel,"TOPRIGHT",-10,-10)
 local codeLine=panel:CreateFontString(nil,"OVERLAY","GameFontHighlight")
-codeLine:SetPoint("TOPLEFT",panel,"TOPLEFT",10,-29)
 local emptyLine=panel:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-emptyLine:SetPoint("TOPLEFT",panel,"TOPLEFT",10,-52)
-emptyLine:SetText("继续输入，或切换英文直通")
 local help=panel:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-help:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",10,8)
-help:SetText("空格首选　1–0选词　- / = (+)翻页　退格修改")
+local helpText="空格首选　1–5选词　- / = (+)翻页"
+help:SetText(helpText)
+local emptyText="继续输入，或切换英文直通"
+emptyLine:SetText(emptyText)
 local buttons={}
 
 local function activeWindow()
@@ -64,32 +61,105 @@ local function formatted(code, scheme)
     for i=1,#code,2 do pieces[#pieces+1]=code:sub(i,i+1) end
     return table.concat(pieces," ")
 end
+local probes={
+    mode=panel:CreateFontString(nil,"OVERLAY","GameFontNormal"),
+    code=panel:CreateFontString(nil,"OVERLAY","GameFontHighlight"),
+    candidate=panel:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall"),
+}
+probes.page=probes.candidate
+probes.help=probes.candidate
+for _,probe in pairs(probes) do probe:Hide() end
+local function stripColor(text)
+    return (text:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))
+end
+local function fontMetrics(kind,text,maxWidth)
+    local probe=probes[kind]
+    local plain=stripColor(text)
+    local size=12
+    if probe.GetFont then local _,actual=probe:GetFont(); if actual and actual>0 then size=actual end end
+    local estimate=0
+    for i=1,#plain do
+        local b=plain:byte(i)
+        if b<128 then estimate=estimate+(b==32 and size*0.36 or size*0.62)
+        elseif b>=192 then estimate=estimate+size end
+    end
+    -- Unconstrained text first, then constrain only measurement of wrapped
+    -- height. No text clipping or font scaling in the actual candidate UI.
+    probe:SetWidth(0)
+    if probe.SetWordWrap then probe:SetWordWrap(false) end
+    probe:SetText(plain)
+    local measured=probe.GetUnboundedStringWidth and probe:GetUnboundedStringWidth() or (probe.GetStringWidth and probe:GetStringWidth() or 0)
+    local width=math.ceil(math.max(1,estimate,measured or 0))
+    local naturalHeight=probe.GetStringHeight and probe:GetStringHeight() or 0
+    local lineHeight=math.ceil(math.max(size+2,naturalHeight or 0))
+    if not maxWidth then return width,lineHeight end
+    local avail=math.max(1,maxWidth)
+    if probe.SetWordWrap then probe:SetWordWrap(true) end
+    if probe.SetNonSpaceWrap then probe:SetNonSpaceWrap(true) end
+    probe:SetWidth(avail)
+    local actualHeight=probe.GetStringHeight and probe:GetStringHeight() or 0
+    local lines=width>avail and math.max(1,math.ceil(charCount(plain)/math.max(1,math.floor(avail/size)))) or 1
+    return math.min(width,avail),math.ceil(math.max(lineHeight*lines,actualHeight or 0))
+end
+local function placeText(font,rect,justify)
+    font:ClearAllPoints()
+    font:SetPoint("TOPLEFT",panel,"TOPLEFT",rect.x,-rect.y)
+    font:SetWidth(rect.w)
+    if font.SetHeight then font:SetHeight(rect.h) end
+    font:SetJustifyH(justify or "LEFT")
+    if font.SetJustifyV then font:SetJustifyV("TOP") end
+    if font.SetWordWrap then font:SetWordWrap(rect.wrap==true) end
+    if font.SetNonSpaceWrap then font:SetNonSpaceWrap(rect.wrap==true) end
+end
+local function bounds(frame)
+    local ratio=(frame.GetEffectiveScale and UIParent.GetEffectiveScale)
+        and frame:GetEffectiveScale()/UIParent:GetEffectiveScale() or 1
+    local left=frame.GetLeft and frame:GetLeft()
+    local right=frame.GetRight and frame:GetRight()
+    local top=frame.GetTop and frame:GetTop()
+    local bottom=frame.GetBottom and frame:GetBottom()
+    return left and left*ratio,right and right*ratio,top and top*ratio,bottom and bottom*ratio
+end
+local function screenSize()
+    return (UIParent.GetWidth and UIParent:GetWidth()) or 1920,(UIParent.GetHeight and UIParent:GetHeight()) or 1080
+end
+local function availableWidth()
+    local sw=screenSize()
+    local width=math.min(700,sw-16)
+    if attached[active]=="combined-bag" and _G.ContainerFrameCombinedBags then
+        local left,right=bounds(_G.ContainerFrameCombinedBags)
+        local side=math.max(left or 0,right and sw-right or 0)-12
+        -- If a usable side exists, respect it when choosing horizontal vs
+        -- vertical rather than letting a wide row cover the native search.
+        if side>=150 then width=math.min(width,side) end
+    end
+    return math.max(1,width)
+end
 local function anchorPanel(width,height)
     panel:ClearAllPoints()
+    local sw,sh=screenSize()
     if attached[active]=="combined-bag" then
-        -- Prefer the free space beside the ENTIRE native bag, not on its
-        -- contents or search bar. Coordinates are normalized to UIParent.
         local bag=_G.ContainerFrameCombinedBags
-        local ratio=(bag.GetEffectiveScale and UIParent.GetEffectiveScale)
-            and bag:GetEffectiveScale()/UIParent:GetEffectiveScale() or 1
-        local left=bag.GetLeft and bag:GetLeft()
-        local right=bag.GetRight and bag:GetRight()
-        local top=bag.GetTop and bag:GetTop()
-        local bottom=bag.GetBottom and bag:GetBottom()
-        local screenWidth=UIParent.GetWidth and UIParent:GetWidth()
-        local screenHeight=UIParent.GetHeight and UIParent:GetHeight()
-        if left and left*ratio>width+12 then
-            panel:SetPoint("TOPRIGHT",bag,"TOPLEFT",-8,0)
-        elseif right and screenWidth and screenWidth-right*ratio>width+12 then
-            panel:SetPoint("TOPLEFT",bag,"TOPRIGHT",8,0)
-        elseif top and screenHeight and screenHeight-top*ratio>height+12 then
-            panel:SetPoint("BOTTOMLEFT",bag,"TOPLEFT",0,8)
-        elseif bottom and bottom*ratio>height+12 then
-            panel:SetPoint("TOPLEFT",bag,"BOTTOMLEFT",0,-8)
-        else
-            -- Small display fallback: above the search box, clamped on screen.
-            panel:SetPoint("BOTTOMLEFT",active,"TOPLEFT",0,4)
+        local left,right,top,bottom=bounds(bag)
+        -- Prefer space beside the entire native bag. Fall back above/below the
+        -- bag, then above/below the edit box itself, never anchored ON it.
+        if left and left>=width+8 then
+            panel:SetPoint("TOPRIGHT",bag,"TOPLEFT",-8,0); return
+        elseif right and sw-right>=width+8 then
+            panel:SetPoint("TOPLEFT",bag,"TOPRIGHT",8,0); return
+        elseif top and sh-top>=height+8 then
+            panel:SetPoint("BOTTOMLEFT",bag,"TOPLEFT",0,8); return
+        elseif bottom and bottom>=height+8 then
+            panel:SetPoint("TOPLEFT",bag,"BOTTOMLEFT",0,-8); return
         end
+    end
+    local _,_,top,bottom=bounds(active)
+    if top and sh-top>=height+4 then
+        panel:SetPoint("BOTTOMLEFT",active,"TOPLEFT",0,4)
+    elseif bottom and bottom>=height+4 then
+        panel:SetPoint("TOPLEFT",active,"BOTTOMLEFT",0,-4)
+    elseif bottom and top and bottom>sh-top then
+        panel:SetPoint("TOPLEFT",active,"BOTTOMLEFT",0,-4)
     else
         panel:SetPoint("BOTTOMLEFT",active,"TOPLEFT",0,4)
     end
@@ -99,49 +169,42 @@ local function update()
         panel:Hide()
         return
     end
-    local width=500
-    local visible=0
-    local longest=0
+    local entries={}
     local matched=0
-    for i=1,10 do
-        local candidate=composer.candidates[(composer.page-1)*10+i]
+    for i=1,M.PAGE_SIZE do
+        local candidate=composer.candidates[(composer.page-1)*M.PAGE_SIZE+i]
         if candidate then
-            visible=visible+1
-            longest=math.max(longest,charCount(candidate.text))
+            entries[#entries+1]={label=i..". "..candidate.text,chars=charCount(candidate.text),sentence=candidate.sentence}
             matched=math.max(matched,candidate.consume)
         end
     end
-    -- A long assembled sentence gets a full-width row rather than truncating
-    -- at the old half-width candidate cells. Short word pages stay compact.
-    local columns=longest>13 and 1 or 2
-    width=math.min(700,math.max(500,longest*16+80,#formatted(composer.code,composer.scheme)*7+30))
-    if UIParent.GetWidth then width=math.min(width,UIParent:GetWidth()-16) end
-    width=math.max(200,width)
-    local rows=math.max(1,math.ceil(visible/columns))
-    local height=78+rows*20
-    panel:SetSize(width,height)
-    anchorPanel(width,height)
-    title:SetText(composer.scheme=="quanpin" and "全拼" or "自然码双拼")
-    pageLabel:SetText(visible>0 and (composer.page.."/"..composer:pageCount()) or "0/0")
+    local modeText=composer.scheme=="quanpin" and "全拼" or "自然码双拼"
+    local pageText=#entries>0 and (composer.page.."/"..composer:pageCount()) or "0/0"
     local matchedCode=composer.code:sub(1,matched)
     local remaining=composer.code:sub(matched+1)
-    codeLine:SetText("|cff66ddee"..formatted(matchedCode,composer.scheme).."|r"
-        ..(#remaining>0 and (" |cffaaaaaa"..formatted(remaining,composer.scheme).."|r") or ""))
-    if codeLine.SetWidth then codeLine:SetWidth(width-20) end
-    if emptyLine.SetShown then emptyLine:SetShown(visible==0)
-    elseif visible==0 then emptyLine:Show() else emptyLine:Hide() end
-    for i=1,10 do
-        local candidate=composer.candidates[(composer.page-1)*10+i]
+    local codeText="|cff66ddee"..formatted(matchedCode,composer.scheme).."|r"
+        ..(#remaining>0 and (" |cffaaaaaa"..formatted(remaining,composer.scheme).."|r") or "")
+    local layout=M.candidateLayout(entries,{
+        mode=modeText,code=codeText,page=pageText,help=helpText,empty=emptyText,
+        measure=fontMetrics,maxWidth=availableWidth(),
+    })
+    panel:SetSize(layout.width,layout.height)
+    anchorPanel(layout.width,layout.height)
+    title:SetText(modeText); placeText(title,layout.mode)
+    codeLine:SetText(codeText); placeText(codeLine,layout.code)
+    pageLabel:SetText(pageText); placeText(pageLabel,layout.page,"RIGHT")
+    placeText(help,layout.help)
+    if layout.empty then placeText(emptyLine,layout.empty); emptyLine:Show() else emptyLine:Hide() end
+    for i=1,M.PAGE_SIZE do
+        local cell=layout.cells[i]
         local button=buttons[i]
-        if candidate then
-            local col=(i-1)%columns
-            local row=math.floor((i-1)/columns)
-            local cellWidth=(width-20)/columns
+        if cell then
             button:ClearAllPoints()
-            button:SetSize(cellWidth-4,20)
-            button:SetPoint("TOPLEFT",panel,"TOPLEFT",10+col*cellWidth,-50-row*20)
-            local label=(i%10)..". "..candidate.text
-            button.text:SetText(label)
+            button:SetSize(cell.w,cell.h)
+            button:SetPoint("TOPLEFT",panel,"TOPLEFT",cell.x,-cell.y)
+            button.text:SetText(entries[i].label)
+            if button.text.SetWordWrap then button.text:SetWordWrap(cell.wrap) end
+            if button.text.SetNonSpaceWrap then button.text:SetNonSpaceWrap(cell.wrap) end
             if button.text.SetTextColor then
                 if i==1 then button.text:SetTextColor(0.4,0.87,0.94) else button.text:SetTextColor(1,1,1) end
             end
@@ -286,16 +349,14 @@ local function onPagingChar(box,key)
     end
 end
 
-for i=1,10 do
+for i=1,M.PAGE_SIZE do
     local b=CreateFrame("Button",nil,panel)
-    b:SetSize(218,15)
-    local col=(i-1)%2
-    local row=math.floor((i-1)/2)
-    b:SetPoint("TOPLEFT",panel,"TOPLEFT",10+col*222,-28-row*15)
+    b:Hide()
     b.text=b:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-    b.text:SetAllPoints(b)
+    b.text:SetPoint("TOPLEFT",b,"TOPLEFT",4,-2)
+    b.text:SetPoint("BOTTOMRIGHT",b,"BOTTOMRIGHT",-4,2)
     b.text:SetJustifyH("LEFT")
-    if b.text.SetWordWrap then b.text:SetWordWrap(false) end
+    if b.text.SetJustifyV then b.text:SetJustifyV("MIDDLE") end
     local idx=i
     b:SetScript("OnClick",function()
         if not isActive(active) or active:GetCursorPosition()~=#active:GetText() then return end

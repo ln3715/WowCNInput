@@ -2,7 +2,7 @@
 ## Title: WowCNInput - Forever
 ## Title-zhCN: WowCNInput 无限服中文输入
 ## Author: Wigmox; Forever adaptation by ln3715
-## Version: 0.3.0-forever.3
+## Version: 0.3.0-forever.4
 ## Notes: Manual chat and combined-bag search Chinese input, Ziranma Shuangpin by default
 ## Notes-zhCN: 手动聊天与组合背包搜索；默认自然码双拼，全拼可选
 ## DefaultState: Enabled
@@ -17,4 +17,5 @@ Dict\Pinyin\Pinyin_Wow_Dict.lua
 Dict\Pinyin\Pinyin_Daily_Dict.lua
 Dict\Pinyin\Pinyin_Letter_Dict.lua
 Forever\Composer.lua
+Forever\CandidateLayout.lua
 Forever\Chat.lua
