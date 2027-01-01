@@ -44,3 +44,12 @@
 4. 如果某次首选同音词不理想，选择其他候选或分段；没有上下文模型，不可承诺任意长句都正确。
 
 无需自动发聊天、重启游戏、多开或修改客户端设置。源代码免费公开，实际运营规则参阅 README；无专门官方授权，不能保证运营方对任何插件的未来决定。
+
+
+## 0.3.0-forever.3 用户反馈：翻页与候选标签
+
+原 .2 的 Composer:change 在翻页判定之前就要求 userInput 为 true 且游标已移动到新文本末尾，未处理加号。若 OnTextChanged 先于游标更新或 OnChar、或原生程序回调改变 userInput，就会清空组合状态。上游 [Core/InputHandler.lua:307-322](https://github.com/wigmox/WowCNInput/blob/e6b2ced/Core/InputHandler.lua#L307-L322) 则是识别用户追加的分页键后还原文本，不依赖游标先更新。现服 [BagSearch_OnChar](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_UIPanelTemplates/Shared/UIPanelTemplatesShared.lua#L33-L49) 仅在检测到至少四个重复字符时主动清焦点；[ChatFrameEditBox OnTextChanged/OnChar](https://github.com/Gethe/wow-ui-source/blob/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac/Interface/AddOns/Blizzard_ChatFrameBase/Shared/ChatFrameEditBox.lua#L486-L533) 保留原生解析和可能发生的程序 SetText。未在用户游戏里记录事件，因此不声称已观察到该次具体事件顺序。
+
+新版只追加 OnChar hook，与已有 OnTextChanged hook 协调：手工分页确认后仅去除实际追加的分页键，支持 - / = / +；OnChar 与 OnTextChanged 谁先发生都可合并为一次操作，必要时下一帧确认。用户字符已到但游标仍处于原末尾、原生输入长度满、随后程序回调或重复通知均可处理。无有效候选、英文模式、程序写入和粘贴、中间编辑均保留原行为。操作不改变焦点、不发言、不调用库存、按键模拟或原生输入绑定。候选的内部整句排序和分段保持不变，只去掉可见标签。
+
+实际词库 ceui（自然码 测试）有16条、两页，第1页首候选“测试”、第2页“测”；ni 有23条、三页，用于证明一次按键只翻一页。Lua 5.1 离线验证 67 引擎断言、两套现代 API mock（每套 428 断言），共 923/923，通过9项运行 Lua 文件的 TOC/禁用 API 静态检查。既覆盖聊天，也覆盖用户已实测有候选的组合背包。新版真实按键仍需用户自行 /reload 后验证。

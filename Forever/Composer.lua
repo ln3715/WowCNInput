@@ -33,6 +33,41 @@ end
 function C:pageCount()
     return math.max(1, math.ceil(#self.candidates / 10))
 end
+-- Paging keys are controls only while a real candidate composition exists.
+-- "+" is the user's shifted "="; neither spelling changes the query.
+local pageDelta={["-"]=-1,["="]=1,["+"]=1}
+function C:isPageKey(key)
+    return pageDelta[key]~=nil
+end
+function C:canPage()
+    return self.enabled and self.prefix~=nil and self.code~=""
+        and #self.candidates>0 and self.previous==self.prefix..self.code
+        and self.previous:sub(1,1)~="/"
+end
+function C:pageSuffix(text)
+    if not self:canPage() or type(text)~="string" then return nil end
+    local base=self.previous
+    if text:sub(1,#base)~=base then return nil end
+    local suffix=text:sub(#base+1)
+    if #suffix==0 or #suffix>8 then return nil end
+    for i=1,#suffix do if not pageDelta[suffix:sub(i,i)] then return nil end end
+    return suffix
+end
+function C:turnPages(keys,text,cursor,allowUninserted)
+    if not self:canPage() or type(keys)~="string" or #keys==0 or #keys>8 then return nil end
+    local base=self.previous
+    -- The engine may run OnTextChanged before updating the native byte
+    -- cursor. Exact suffix comparison proves no letter/prefix was touched.
+    -- A confirmed OnChar may also arrive when native max length rejects
+    -- insertion (then no text is modified).
+    if text~=base..keys and not (allowUninserted and text==base) then return nil end
+    if type(cursor)~="number" or cursor<#base or cursor>#text then return nil end
+    for i=1,#keys do if not pageDelta[keys:sub(i,i)] then return nil end end
+    for i=1,#keys do
+        self.page=math.max(1,math.min(self:pageCount(),self.page+pageDelta[keys:sub(i,i)]))
+    end
+    return base
+end
 function C:select(index, currentText, trigger)
     local candidate = self.candidates[(self.page-1)*10+index]
     if not self.prefix or not candidate then return nil end
@@ -49,6 +84,14 @@ end
 
 function C:change(text, cursor, userInput)
     local previous = self.previous
+    local paging=self:pageSuffix(text)
+    if userInput and paging and #paging==1 then
+        local result=self:turnPages(paging,text,cursor,false)
+        if result then return result end
+    end
+    -- Native post-change notifications can repeat the restored text. They
+    -- are not a new user edit and must not discard the current composition.
+    if self:canPage() and text==previous then return nil end
     self.previous=text
     -- Only genuine manual, append-at-end allowed EditBox input. Programmatic text, paste,
     -- replacement of a selection, mid-string editing and slash commands pass
@@ -85,12 +128,6 @@ function C:change(text, cursor, userInput)
         if index then
             local result = self:select(index,text,char)
             if result then return result end
-        elseif char=="-" or char=="=" then
-            local delta=char=="=" and 1 or -1
-            self.page=math.max(1,math.min(self:pageCount(),self.page+delta))
-            -- User deliberately paged; remove only this single paging key.
-            self.previous=previous
-            return previous
         end
     end
     self:clear()

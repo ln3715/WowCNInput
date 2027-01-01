@@ -12,6 +12,12 @@ local function expect(condition,label)
     if not condition then error("FAIL: "..label,2) end
 end
 local objects, events, notices={}, {}, {}
+local timers={}
+C_Timer={After=function(_,fn) timers[#timers+1]=fn end}
+local function nextFrame()
+    local current=timers; timers={}
+    for _,fn in ipairs(current) do fn() end
+end
 local methods={}
 local noop=function() end
 for _,key in ipairs({"SetSize","SetFrameStrata","SetAllPoints","SetColorTexture","SetPoint","SetJustifyH","ClearAllPoints","SetWidth","SetTextColor"}) do methods[key]=noop end
@@ -50,6 +56,8 @@ methods.SetText=function(s,value)
 end
 methods.Manual=function(s,suffix)
     s.value=s:GetText()..suffix; s.cursor=#s.value; s:Fire("OnTextChanged",true)
+    if #suffix==1 then s:Fire("OnChar",suffix) end
+    nextFrame()
 end
 methods.AddMessage=function(s,msg) notices[#notices+1]=msg end
 local function object(kind,name)
@@ -72,9 +80,11 @@ BankItemSearchBox=object("EditBox")
 local nativeEnter=0
 local function oldText(self,userInput) self.nativeTexts=(self.nativeTexts or 0)+1 end
 local function oldEnter() nativeEnter=nativeEnter+1 end
+local function oldChar(self,key) self.nativeChars=(self.nativeChars or 0)+1 end
 for _,box in ipairs({ChatFrame1EditBox,ChatFrame2EditBox,LocalOtherEditBox}) do
     box:SetScript("OnTextChanged",oldText)
     box:SetScript("OnEnterPressed",oldEnter)
+    box:SetScript("OnChar",oldChar)
 end
 local active
 local function gameActiveWindow() return active end
@@ -112,6 +122,14 @@ local function createBag()
         -- Model Blizzard's own native search synchronization; plugin must
         -- not observe or hook this other non-allowed EditBox.
         if BankItemSearchBox:GetText()~=self:GetText() then BankItemSearchBox:SetText(self:GetText()) end
+    end)
+    BagItemSearchBox:SetScript("OnChar",function(self,key)
+        self.nativeChars=(self.nativeChars or 0)+1
+        -- Native BagSearch_OnChar clears only after four repetitions.
+        local t=self:GetText()
+        if #t>=4 and t:sub(-4)==string.rep(t:sub(-1),4) then
+            self.focus=false; self:Fire("OnEditFocusLost")
+        end
     end)
     BagItemSearchBox:SetScript("OnHide",function(self)
         self.nativeHide=true
@@ -184,6 +202,112 @@ typeKeys(temp,"nihk ")
 expect(temp:GetText()=="你好","temporary chat activated by native API")
 expect(two:GetText()=="nihk","temporary chat does not mutate prior chat")
 
+-- Paging event orders reproduced independently of the composition engine.
+local function displayedPage(box, code, p, total)
+    expect(box:GetText()==code and box:HasFocus() and WowCNForeverCandidateFrame.shown,
+           "page retains text, focus, and popup "..p.."/"..total)
+    local found, firstLabel=false,nil
+    local expected=tostring(p).."/"..tostring(total)
+    for _, obj in ipairs(objects) do
+        if obj.kind=="FontString" and obj:GetText()==expected then found=true end
+        if obj.kind=="Button" and obj.shown then
+            local label=obj.text:GetText()
+            expect(not label:find("[整句]",1,true),"sentence label hidden")
+            if not firstLabel then firstLabel=label end
+        end
+    end
+    expect(found,"visible page label "..expected)
+    local list=WowCNForever.candidates(code,"ziranma")
+    expect(firstLabel=="1. "..list[(p-1)*10+1].text,"actual page first candidate")
+end
+local function nativePage(box, key, order, userInput, lag, inserted, flush)
+    local previous=box:GetText()
+    if order=="char-first" then box:Fire("OnChar",key) end
+    if inserted~=false then
+        box.value=previous..key
+        box.cursor=lag and #previous or #box.value
+        box:Fire("OnTextChanged",userInput~=false)
+        -- Native cursor may advance only after the preceding callbacks.
+        box.cursor=#box:GetText()
+    end
+    if order=="text-first" then box:Fire("OnChar",key) end
+    if flush~=false then nextFrame() end
+end
+local function checkPaging(box, isBag)
+    local originalChar=box.scripts.OnChar
+    box:SetText(""); typeKeys(box,"ceui")
+    displayedPage(box,"ceui",1,2)
+    nativePage(box,"+","text-first",true,true,true)
+    displayedPage(box,"ceui",2,2)
+    box:Fire("OnTextChanged",false) -- native duplicate notification after restore
+    displayedPage(box,"ceui",2,2)
+    nativePage(box,"=","char-first",true,true,true)
+    displayedPage(box,"ceui",2,2)
+    nativePage(box,"-","char-first",true,true,true)
+    displayedPage(box,"ceui",1,2)
+    nativePage(box,"-","text-first",true,true,true)
+    displayedPage(box,"ceui",1,2)
+    nativePage(box,"=","text-first",false,true,true)
+    displayedPage(box,"ceui",2,2)
+    nativePage(box,"-","char-first",false,true,true)
+    displayedPage(box,"ceui",1,2)
+    -- Native max-letter limit: the actual OnChar still conveys a manual key.
+    nativePage(box,"+","text-first",true,false,false)
+    displayedPage(box,"ceui",2,2)
+    if isBag then expect(box.nativeFilter=="ceui","native filter final contains no paging symbol") end
+    typeKeys(box,"1")
+    expect(box:GetText()=="测ui","select real page-2 candidate")
+    expect(box.scripts.OnChar==originalChar,"native OnChar unchanged")
+    -- Three pages distinguish genuine one-key turns from accidental doubles.
+    box:SetText(""); typeKeys(box,"ni")
+    displayedPage(box,"ni",1,3)
+    nativePage(box,"=","text-first",true,true,true)
+    displayedPage(box,"ni",2,3)
+    nativePage(box,"+","char-first",true,true,true)
+    displayedPage(box,"ni",3,3)
+    nativePage(box,"-","text-first",true,true,true)
+    displayedPage(box,"ni",2,3)
+    -- UserInput-only fallback and delayed duplicate OnChar.
+    box:SetText(""); typeKeys(box,"ni")
+    nativePage(box,"+","no-char",true,true,true)
+    displayedPage(box,"ni",2,3)
+    box:Fire("OnChar","+")
+    displayedPage(box,"ni",2,3)
+    nextFrame()
+    nativePage(box,"-","no-char",true,true,true)
+    displayedPage(box,"ni",1,3)
+    -- Consecutive physical changes before a fallback runs.
+    nativePage(box,"=","no-char",true,true,true,false)
+    nativePage(box,"+","no-char",true,true,true,false)
+    nextFrame()
+    displayedPage(box,"ni",3,3)
+    -- A letter immediately following a pending page must not be lost.
+    box:SetText(""); typeKeys(box,"ni")
+    nativePage(box,"=","no-char",true,true,true,false)
+    box.value=box:GetText().."h"; box.cursor=#box.value
+    box:Fire("OnTextChanged",true); nextFrame()
+    expect(box:GetText()=="nih" and box:HasFocus() and WowCNForeverCandidateFrame.shown,"rapid letter after page retains composing text")
+    -- Programmatic and pasted punctuation are not paging gestures.
+    box:SetText(""); typeKeys(box,"ceui")
+    box:SetText("ceui+"); nextFrame()
+    expect(box:GetText()=="ceui+" and not WowCNForeverCandidateFrame.shown,"programmatic plus passes unchanged")
+    box:SetText(""); typeKeys(box,"ceui")
+    box:Manual("=+")
+    expect(box:GetText()=="ceui=+" and not WowCNForeverCandidateFrame.shown,"pasted symbols unchanged")
+    box:SetText(""); typeKeys(box,"c")
+    nativePage(box,"+","text-first",true,false,true)
+    expect(box:GetText()=="c+" and not WowCNForeverCandidateFrame.shown,"no candidates leaves normal plus")
+    box:SetText(""); typeKeys(box,"ceui")
+    box.value="ce-ui"; box.cursor=3; box:Fire("OnTextChanged",true); box:Fire("OnChar","-"); nextFrame()
+    expect(box:GetText()=="ce-ui" and not WowCNForeverCandidateFrame.shown,"mid-string minus not consumed")
+    box:SetText(""); SlashCmdList.WOWCNFOREVER("en")
+    typeKeys(box,"ceui+-=")
+    expect(box:GetText()=="ceui+-=" and not WowCNForeverCandidateFrame.shown,"English mode symbols native")
+    SlashCmdList.WOWCNFOREVER("sp")
+end
+activate(one); checkPaging(one,false)
+expect(nativeEnter==1,"paging never sends or presses Enter")
+
 -- Exact native combined bag search, not a generic EditBox or bank.
 if active then active.focus=false; active:Fire("OnEditFocusLost"); active=nil end
 local bag=BagItemSearchBox
@@ -212,6 +336,8 @@ expect(bag.nativeHide and bag:GetText()=="" and bag.nativeFilter=="" and not Wow
 bag.shown=true; bag:Fire("OnShow")
 typeKeys(bag,"nihk ")
 expect(bag:GetText()=="你好","bag reopen")
+checkPaging(bag,true)
+expect(nativeEnter==1,"bag paging never invokes native Enter")
 bag.focus=false; bag:Fire("OnEditFocusLost")
 bag.parent=ContainerFrame1; bag:SetText("")
 bag.focus=true; bag:Fire("OnEditFocusGained")

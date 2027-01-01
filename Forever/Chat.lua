@@ -7,6 +7,7 @@ local composer = M.Composer.new()
 local attached = setmetatable({}, {__mode="k"})
 local active
 local busy=false
+local pendingPage, latePage
 
 local panel=CreateFrame("Frame", "WowCNForeverCandidateFrame", UIParent)
 panel:SetSize(500, 154)
@@ -27,7 +28,7 @@ emptyLine:SetPoint("TOPLEFT",panel,"TOPLEFT",10,-52)
 emptyLine:SetText("继续输入，或切换英文直通")
 local help=panel:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
 help:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",10,8)
-help:SetText("空格首选　1–0选词　- / =翻页　退格修改")
+help:SetText("空格首选　1–0选词　- / = (+)翻页　退格修改")
 local buttons={}
 
 local function activeWindow()
@@ -140,7 +141,6 @@ local function update()
             button:SetSize(cellWidth-4,20)
             button:SetPoint("TOPLEFT",panel,"TOPLEFT",10+col*cellWidth,-50-row*20)
             local label=(i%10)..". "..candidate.text
-            if candidate.sentence then label=label.."  |cffaaaaaa[整句]|r" end
             button.text:SetText(label)
             if button.text.SetTextColor then
                 if i==1 then button.text:SetTextColor(0.4,0.87,0.94) else button.text:SetTextColor(1,1,1) end
@@ -171,6 +171,121 @@ local function writeSelection(box,text)
     return ok
 end
 
+-- Coordinate native OnTextChanged and OnChar without replacing either script
+-- or injecting/intercepting game keys. One user paging gesture: one page.
+-- OnChar can run before or after text/cursor mutation. A next-frame fallback
+-- handles an actual user TextChanged without OnChar and max-length OnChar.
+local function clearPendingPages()
+    pendingPage,latePage=nil,nil
+end
+local function finishPage(p)
+    if pendingPage~=p then return false end
+    pendingPage=nil
+    if not isActive(p.box) or not composer:canPage() or composer.previous~=p.base then return false end
+    local text=p.box:GetText()
+    if not p.manual and not p.char then
+        -- A programmatic SetText or paste never grants permission to strip
+        -- a symbol or turn a page.
+        if text~=p.base then composer:begin(text) end
+        update()
+        return false
+    end
+    local result=composer:turnPages(p.keys,text,p.box:GetCursorPosition(),p.char and #p.keys==1)
+    if not result then
+        if text~=p.base then composer:begin(text) end
+        update()
+        return false
+    end
+    if text~=result then writeSelection(p.box,result) else update() end
+    -- Fallback may consume before a delayed OnChar. Ignore that one duplicate
+    -- in the same frame; a subsequent actual text mutation still works.
+    if p.manual and not p.char then
+        local marker={box=p.box,base=result,key=p.keys:sub(-1)}
+        latePage=marker
+        if C_Timer and type(C_Timer.After)=="function" then
+            C_Timer.After(0,function() if latePage==marker then latePage=nil end end)
+        end
+    end
+    return true
+end
+local function holdPage(box,keys,manual,char)
+    local p=pendingPage
+    if p and p.box==box and p.base==composer.previous and p.keys==keys then
+        p.manual=p.manual or manual
+        p.char=p.char or char
+    else
+        p={box=box,base=composer.previous,keys=keys,manual=manual,char=char}
+        pendingPage=p
+        if C_Timer and type(C_Timer.After)=="function" then
+            C_Timer.After(0,function() finishPage(p) end)
+        end
+    end
+    -- Both events already seen (in either order) or OnChar sees the actual
+    -- appended character: no need to wait for the fallback. If the char event
+    -- precedes insertion, wait for TextChanged or max-length fallback.
+    if p.char and box:GetText()==p.base..p.keys then finishPage(p)
+    elseif not (C_Timer and type(C_Timer.After)=="function") and box:GetText()==p.base..p.keys then
+        finishPage(p)
+    end
+end
+local function onPagingTextChanged(box,text,userInput)
+    if not composer:canPage() then clearPendingPages(); return false end
+    local keys=composer:pageSuffix(text)
+    local p=pendingPage
+    if p and p.box==box and p.base==composer.previous then
+        if keys==p.keys then
+            holdPage(box,keys,userInput,false)
+            return true
+        end
+        -- Several rapid physical paging keys before a no-OnChar fallback.
+        -- Each extension must itself be a single genuine user edit; pasted
+        -- multi-key suffixes or programmatic text are not commands.
+        if p.manual and userInput and keys and #keys==#p.keys+1 and keys:sub(1,#p.keys)==p.keys then
+            p.keys=keys
+            p.char=false
+            return true
+        end
+        if text==p.base then return true end
+        -- If normal manual typing follows a pending page before the next
+        -- frame, remove only the proven paging suffix; retain the new key
+        -- and let normal composition process it once.
+        local raw=p.base..p.keys
+        local cursor=box:GetCursorPosition()
+        if p.manual and userInput and #text==#raw+1 and text:sub(1,#raw)==raw
+            and cursor>=#raw and cursor<=#text then
+            pendingPage=nil
+            local clean=composer:turnPages(p.keys,raw,#raw,false)
+            if clean then
+                clean=clean..text:sub(-1)
+                local selected=composer:change(clean,#clean,true)
+                writeSelection(box,selected or clean)
+                return true
+            end
+        end
+        pendingPage=nil
+    end
+    if keys and #keys==1 then
+        holdPage(box,keys,userInput,false)
+        return true
+    end
+    return text==composer.previous
+end
+local function onPagingChar(box,key)
+    if busy or not isActive(box) or not composer:canPage() or not composer:isPageKey(key) then return end
+    local base=composer.previous
+    local text=box:GetText()
+    if latePage and latePage.box==box and latePage.base==base and latePage.key==key and text==base then
+        latePage=nil
+        return
+    end
+    local p=pendingPage
+    if p and p.box==box and p.base==base and p.keys:sub(-1)==key and text==base..p.keys then
+        holdPage(box,p.keys,p.manual,true)
+    elseif text==base or text==base..key then
+        holdPage(box,key,false,true)
+    end
+end
+
 for i=1,10 do
     local b=CreateFrame("Button",nil,panel)
     b:SetSize(218,15)
@@ -192,6 +307,7 @@ end
 local function focus(box)
     if not eligible(box) then return end
     active=box
+    clearPendingPages()
     composer:begin(box:GetText())
     panel:Hide()
 end
@@ -202,13 +318,13 @@ local function attach(box,kind)
     -- Enter/Escape/chat parser. Enter is always controlled by the game/player.
     box:HookScript("OnEditFocusGained",focus)
     box:HookScript("OnEditFocusLost",function(self)
-        if active==self then active=nil; composer:leave(); panel:Hide() end
+        if active==self then active=nil; clearPendingPages(); composer:leave(); panel:Hide() end
     end)
     if kind=="combined-bag" then
         -- Native BagSearch_OnHide clears its own search if appropriate. Our
         -- hook only discards transient IME state after that native handler.
         box:HookScript("OnHide",function(self)
-            if active==self then active=nil; composer:leave(); panel:Hide() end
+            if active==self then active=nil; clearPendingPages(); composer:leave(); panel:Hide() end
         end)
         box:HookScript("OnShow",function(self)
             if eligible(self) then focus(self) end
@@ -217,13 +333,15 @@ local function attach(box,kind)
     box:HookScript("OnTextChanged",function(self,userInput)
         if busy then return end
         if not isActive(self) then
-            if active==self then active=nil; composer:leave(); panel:Hide() end
+            if active==self then active=nil; clearPendingPages(); composer:leave(); panel:Hide() end
             return
         end
         local text=self:GetText()
+        if onPagingTextChanged(self,text,userInput==true) then update(); return end
         local result=composer:change(text,self:GetCursorPosition(),userInput==true)
         if result then writeSelection(self,result) else update() end
     end)
+    box:HookScript("OnChar",onPagingChar)
     if eligible(box) then focus(box) end
 end
 
@@ -266,6 +384,7 @@ end)
 
 -- Only harmless scheme settings are persisted; user text/learning never is.
 local function mode(enable,scheme)
+    clearPendingPages()
     composer:mode(enable,scheme)
     WowCNForeverSettings={enabled=enable,scheme=composer.scheme}
     if isActive(active) then composer:begin(active:GetText()) end
