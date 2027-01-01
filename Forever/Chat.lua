@@ -17,7 +17,6 @@ panel:Hide()
 local bg=panel:CreateTexture(nil,"BACKGROUND")
 bg:SetAllPoints(panel)
 bg:SetColorTexture(0.05,0.05,0.08,0.93)
-local title=panel:CreateFontString(nil,"OVERLAY","GameFontNormal")
 local pageLabel=panel:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
 local codeLine=panel:CreateFontString(nil,"OVERLAY","GameFontHighlight")
 local emptyLine=panel:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
@@ -62,7 +61,6 @@ local function formatted(code, scheme)
     return table.concat(pieces," ")
 end
 local probes={
-    mode=panel:CreateFontString(nil,"OVERLAY","GameFontNormal"),
     code=panel:CreateFontString(nil,"OVERLAY","GameFontHighlight"),
     candidate=panel:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall"),
 }
@@ -178,19 +176,17 @@ local function update()
             matched=math.max(matched,candidate.consume)
         end
     end
-    local modeText=composer.scheme=="quanpin" and "全拼" or "自然码双拼"
     local pageText=#entries>0 and (composer.page.."/"..composer:pageCount()) or "0/0"
     local matchedCode=composer.code:sub(1,matched)
     local remaining=composer.code:sub(matched+1)
     local codeText="|cff66ddee"..formatted(matchedCode,composer.scheme).."|r"
         ..(#remaining>0 and (" |cffaaaaaa"..formatted(remaining,composer.scheme).."|r") or "")
     local layout=M.candidateLayout(entries,{
-        mode=modeText,code=codeText,page=pageText,help=helpText,empty=emptyText,
+        code=codeText,page=pageText,help=helpText,empty=emptyText,
         measure=fontMetrics,maxWidth=availableWidth(),
     })
     panel:SetSize(layout.width,layout.height)
     anchorPanel(layout.width,layout.height)
-    title:SetText(modeText); placeText(title,layout.mode)
     codeLine:SetText(codeText); placeText(codeLine,layout.code)
     pageLabel:SetText(pageText); placeText(pageLabel,layout.page,"RIGHT")
     placeText(help,layout.help)

@@ -237,10 +237,14 @@ expect(two:GetText()=="nihk","temporary chat does not mutate prior chat")
 local function displayedPage(box, code, p, total)
     expect(box:GetText()==code and box:HasFocus() and WowCNForeverCandidateFrame.shown,
            "page retains text, focus, and popup "..p.."/"..total)
-    local found=false; local visible={}
+    local found=false; local visible={}; local preedit,pageLabel
     local expected=tostring(p).."/"..tostring(total)
     for _, obj in ipairs(objects) do
-        if obj.kind=="FontString" and obj.shown~=false and obj:GetText()==expected then found=true end
+        if obj.kind=="FontString" and obj.shown~=false then
+            expect(obj:GetText()~="自然码双拼" and obj:GetText()~="全拼","no scheme heading")
+            if obj:GetText()==expected then found=true; pageLabel=obj end
+            if obj:GetText():find("|cff66ddee",1,true) then preedit=obj end
+        end
         if obj.kind=="Button" and obj.shown then
             local label=obj.text:GetText()
             expect(not label:find("[整句]",1,true),"sentence label hidden")
@@ -248,6 +252,11 @@ local function displayedPage(box, code, p, total)
         end
     end
     expect(found,"visible page label "..expected)
+    expect(preedit and preedit.points and pageLabel.points,"preedit and page visible")
+    expect(preedit.points[1].x==8 and preedit.points[1].y==pageLabel.points[1].y,
+        "preedit left aligned on page row")
+    expect(preedit.points[1].x+preedit.width<=pageLabel.points[1].x,
+        "preedit never overlaps page label")
     local list=WowCNForever.candidates(code,"ziranma")
     local n=math.min(WowCNForever.PAGE_SIZE,#list-(p-1)*WowCNForever.PAGE_SIZE)
     expect(#visible==n,"exact candidate count for page")

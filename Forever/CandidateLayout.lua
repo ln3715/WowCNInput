@@ -23,36 +23,24 @@ function M.candidateLayout(entries,opts)
         if (item.sentence and item.chars>=8) or item.chars>12 then long=true end
     end
     local vertical=#items>0 and (long or naturalRow>innerCap)
-    local mw,mh=measure("mode",opts.mode)
-    local cw,ch=measure("code",opts.code)
+    local cw=measure("code",opts.code)
     local pw,ph=measure("page",opts.page)
-    local fw,fh=measure("help",opts.help)
-    local ew,eh=measure("candidate",opts.empty)
-    mw,pw=math.ceil(mw),math.ceil(pw)
-    local headerNatural=mw+GAP+cw+GAP+pw
-    local splitHeader=headerNatural>innerCap
-    local headerNeed=splitHeader and math.max(mw+GAP+pw,cw) or headerNatural
+    local fw=measure("help",opts.help)
+    local ew=measure("candidate",opts.empty)
+    pw=math.ceil(pw)
+    local headerNeed=cw+GAP+pw
     local candidateNeed=#items==0 and ew or (vertical and maxItem or naturalRow)
     local inner=math.min(innerCap,math.ceil(math.max(headerNeed,fw,candidateNeed)))
     local result={width=inner+PAD*2,vertical=vertical,cells={}}
     local y=PAD
-    local headHeight=math.max(mh,ph)
-    result.mode={x=PAD,y=y,w=math.min(mw,inner),h=headHeight}
+    -- No scheme label: the preedit begins at the left edge, page at right.
+    -- Keep the top edges aligned and wrap only a very long preedit.
+    local codeWidth=math.max(1,inner-pw-GAP)
+    local _,height=measure("code",opts.code,codeWidth)
+    local headHeight=math.max(height,ph)
+    result.code={x=PAD,y=y,w=codeWidth,h=headHeight,wrap=cw>codeWidth}
     result.page={x=PAD+math.max(0,inner-pw),y=y,w=math.min(pw,inner),h=headHeight}
-    if splitHeader then
-        y=y+headHeight+ROW_GAP
-        local _,height=measure("code",opts.code,inner)
-        result.code={x=PAD,y=y,w=inner,h=height,wrap=true}
-        y=y+height
-    else
-        local codeWidth=math.max(1,inner-mw-pw-GAP*2)
-        local _,height=measure("code",opts.code,codeWidth)
-        headHeight=math.max(headHeight,height)
-        result.mode.h=headHeight
-        result.page.h=headHeight
-        result.code={x=PAD+mw+GAP,y=y,w=codeWidth,h=headHeight,wrap=false}
-        y=y+headHeight
-    end
+    y=y+headHeight
     y=y+GAP
     if #items==0 then
         local _,height=measure("candidate",opts.empty,inner)
