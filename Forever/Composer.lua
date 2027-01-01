@@ -50,7 +50,7 @@ end
 function C:change(text, cursor, userInput)
     local previous = self.previous
     self.previous=text
-    -- Only genuine manual, append-at-end chat input. Programmatic text, paste,
+    -- Only genuine manual, append-at-end allowed EditBox input. Programmatic text, paste,
     -- replacement of a selection, mid-string editing and slash commands pass
     -- through unchanged; no unsafe inference from their contents.
     if not self.enabled or not userInput or cursor ~= #text or previous==nil or text:sub(1,1)=="/" then
@@ -63,7 +63,14 @@ function C:change(text, cursor, userInput)
         return nil
     end
     if #text~=#previous+1 or text:sub(1,#previous)~=previous then
-        self:clear(); return nil
+        -- A native "select all, then type one fresh letter" gesture
+        -- (especially in a bag search) starts a new composition. Pasted or
+        -- mid-line text remains untouched and never auto-converts.
+        if #text==1 and text:match("^[a-z]$") then
+            self.prefix, self.code="",text
+            self:refresh()
+        else self:clear() end
+        return nil
     end
     local char=text:sub(-1)
     if char:match("^[a-z]$") then

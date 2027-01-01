@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 dofile("Forever/Engine.lua")
 dofile("Forever/Syllables.lua")
+dofile("Forever/StaticWeights.lua")
 for _, name in ipairs({"Base","Wow","Daily","Letter"}) do
     dofile("Dict/Pinyin/Pinyin_"..name.."_Dict.lua")
 end
@@ -37,9 +38,21 @@ expect(has("nihao","你好","quanpin",5),"full pinyin")
 expect(#M.candidates("n")==0,"not consume incomplete pair")
 expect(has("nih","你",nil,2),"consume only complete pair")
 expect(#M.candidates("!@#")==0,"reject punctuation")
-expect(#M.candidates(string.rep("ni",13))==0,"input length bound")
+expect(#M.candidates(string.rep("ni",33))==0,"input length bound")
 expect(#M.candidates("ni")<=M.MAX_CANDIDATES,"candidate bound")
-expect(has("nihkvsgo","你好",nil,4),"segmented phrase first")
+expect(has("nihkvsgo","你好",nil,4),"segmented phrase remains selectable")
+expect(top("nihkvsgo").text=="你好中国","assembled whole sentence first")
+expect(top("jntmwjuhyiqidafubf").text=="今天晚上一起打副本","long game sentence")
+expect(top("womfyiqiqudafubf").text=="我们一起去打副本","different game sentence")
+expect(top("mytmuhwuwomfzljm").text=="明天上午我们再见","ordinary long sentence")
+expect(has("woxdmlyijmvdbz","我想买一件装备",nil,14),"homophone alternate candidate")
+expect(top("mingtianshangwuwomenzaijian","quanpin").text=="明天上午我们再见","full-pinyin whole sentence")
+expect(has("jntmwjuhyiqidafubf","今天",nil,4),"whole sentence keeps shorter prefix")
+expect(has("womfyiqiqudafubfn","我们一起去打副本",nil,16),"odd pending key consumes only complete pairs")
+expect(M.frequency.yiqi[1][2]>0 and type(M.frequency.yiqi[1][2])=="number","static explicit frequency")
+local weights={}
+for _, item in ipairs(M.frequency.yiqi) do weights[item[1]]=item[2] end
+expect(weights["一起"]==500907 and weights["一期"]==12205,"verified public raw weights")
 local function typeText(c,text,keys)
     for i=1,#keys do
         text=text..keys:sub(i,i)
@@ -54,7 +67,14 @@ expect(text=="你好","space selects first")
 text=typeText(c,text,"vsgo1")
 expect(text=="你好中国","number chooses candidate")
 c:begin("前缀")
-text=typeText(c,"前缀","nihkvsgo ")
+text=typeText(c,"前缀","nihkvsgo")
+local chosen
+for i,item in ipairs(c.candidates) do
+    if item.text=="你好" and item.consume==4 then chosen=i; break end
+end
+expect(chosen~=nil,"prefix exists after sentence suggestions")
+c.page=math.floor((chosen-1)/10)+1
+text=c:select((chosen-1)%10+1,text)
 expect(text=="前缀你好vsgo" and c.code=="vsgo","segmented tail retained")
 text=typeText(c,text," ")
 expect(text=="前缀你好中国","partial selection preserves prefix/tail")
@@ -77,6 +97,12 @@ text=c:change("nih",3,true) or "nih"
 expect(text=="nih" and c.code=="nih","backspace")
 text=typeText(c,text,"k")
 expect(c:select(1,text)=="你好","explicit candidate click")
+c:begin("")
+text=typeText(c,"","jntmwjuhyiqidafubf ")
+expect(text=="今天晚上一起打副本","whole sentence manual space selection")
+c:begin("旧查询")
+expect(c:change("n",1,true)==nil and c.prefix=="" and c.code=="n","manual select all and restart")
+expect(typeText(c,"n","ihk ")=="你好","replace-all composition commits correctly")
 c:begin("hello")
 expect(c:change("hello nihk",10,true)==nil and not c.prefix,"paste passes through")
 c:begin("abc")
@@ -96,8 +122,16 @@ expect(typeText(c,"","nihao ")=="你好","full pinyin selected")
 c:leave()
 expect(c.previous==nil and not c.prefix,"focus loss erases transient text")
 local start=os.clock()
-for i=1,1000 do
+for i=1,250 do
     M.candidates("nihkmoubuijx","ziranma")
     M.candidates("nihaoshijie","quanpin")
 end
-print(string.format("engine + composer: %d assertions PASS; 2000 lookups %.3fs",count,os.clock()-start))
+print(string.format("engine + composer: %d assertions PASS; 500 mixed lookups %.3fs",count,os.clock()-start))
+local worst=0
+local codes={"jntmwjuhyiqidafubf","womfyiqiqudafubf","mytmuhwuwomfzljm","woxdmlyijmvdbz",string.rep("ni",32)}
+for _, code in ipairs(codes) do
+    local t=os.clock()
+    M.candidates(code,"ziranma")
+    worst=math.max(worst,os.clock()-t)
+end
+print(string.format("long/worst-case natural lookup max %.3fms",worst*1000))

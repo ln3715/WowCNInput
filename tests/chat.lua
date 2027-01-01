@@ -3,6 +3,7 @@
 -- ChatEdit activation. It proves boundary logic, not actual game behavior.
 dofile("Forever/Engine.lua")
 dofile("Forever/Syllables.lua")
+dofile("Forever/StaticWeights.lua")
 for _, name in ipairs({"Base","Wow","Daily","Letter"}) do dofile("Dict/Pinyin/Pinyin_"..name.."_Dict.lua") end
 dofile("Forever/Composer.lua")
 local count=0
@@ -13,8 +14,9 @@ end
 local objects, events, notices={}, {}, {}
 local methods={}
 local noop=function() end
-for _,key in ipairs({"SetSize","SetFrameStrata","SetAllPoints","SetColorTexture","SetPoint","SetJustifyH","ClearAllPoints"}) do methods[key]=noop end
+for _,key in ipairs({"SetSize","SetFrameStrata","SetAllPoints","SetColorTexture","SetPoint","SetJustifyH","ClearAllPoints","SetWidth","SetTextColor"}) do methods[key]=noop end
 methods.Show=function(s) s.shown=true end
+methods.SetShown=function(s,value) s.shown=value end
 methods.Hide=function(s) s.shown=false end
 methods.SetScript=function(s,k,func) s.scripts[k]=func end
 methods.HookScript=function(s,k,func)
@@ -27,6 +29,15 @@ end
 methods.RegisterEvent=function(s,k) s.registered[k]=true; events[s]=true end
 methods.UnregisterEvent=function(s,k) s.registered[k]=nil end
 methods.IsObjectType=function(s,k) return s.kind==k end
+methods.GetParent=function(s) return s.parent end
+methods.IsVisible=function(s) return s.shown~=false and (not s.parent or s.parent.shown~=false) end
+methods.GetWidth=function(s) return s.width or 1920 end
+methods.GetHeight=function(s) return s.height or 1080 end
+methods.GetLeft=function(s) return s.left or 1000 end
+methods.GetRight=function(s) return s.right or 1600 end
+methods.GetTop=function(s) return s.top or 800 end
+methods.GetBottom=function(s) return s.bottom or 300 end
+methods.GetEffectiveScale=function() return 1 end
 methods.HasFocus=function(s) return s.focus==true end
 methods.GetText=function(s) return s.value or "" end
 methods.GetCursorPosition=function(s) return s.cursor or 0 end
@@ -57,6 +68,7 @@ NUM_CHAT_WINDOWS=2
 ChatFrame1EditBox=object("EditBox"); ChatFrame1={editBox=ChatFrame1EditBox}
 ChatFrame2EditBox=object("EditBox"); ChatFrame2={editBox=ChatFrame2EditBox}
 LocalOtherEditBox=object("EditBox")
+BankItemSearchBox=object("EditBox")
 local nativeEnter=0
 local function oldText(self,userInput) self.nativeTexts=(self.nativeTexts or 0)+1 end
 local function oldEnter() nativeEnter=nativeEnter+1 end
@@ -87,9 +99,33 @@ end
 local function fire(event,...)
     for obj in pairs(events) do if obj.registered[event] then obj:Fire("OnEvent",event,...) end end
 end
+local function createBag()
+    ContainerFrameCombinedBags=object("Frame")
+    ContainerFrame1=object("Frame")
+    BagItemSearchBox=object("EditBox")
+    BagItemSearchBox.parent=ContainerFrameCombinedBags
+    BagItemSearchBox.maxLetters=15
+    BagItemSearchBox.maxBytes=0
+    BagItemSearchBox:SetScript("OnTextChanged",function(self,userInput)
+        self.nativeTexts=(self.nativeTexts or 0)+1
+        self.nativeFilter=self:GetText()
+        -- Model Blizzard's own native search synchronization; plugin must
+        -- not observe or hook this other non-allowed EditBox.
+        if BankItemSearchBox:GetText()~=self:GetText() then BankItemSearchBox:SetText(self:GetText()) end
+    end)
+    BagItemSearchBox:SetScript("OnHide",function(self)
+        self.nativeHide=true
+        self:SetText("")
+    end)
+end
+if not ChatFrameUtil then createBag() end
 dofile("Forever/Chat.lua")
 fire("ADDON_LOADED","WowCNInput")
 fire("PLAYER_LOGIN")
+if ChatFrameUtil then
+    createBag()
+    fire("ADDON_LOADED","Blizzard_UIPanels_Game")
+end
 expect(WowCNForeverSettings.enabled and WowCNForeverSettings.scheme=="ziranma","settings default")
 local one, two=ChatFrame1EditBox, ChatFrame2EditBox
 local function typeKeys(box,keys) for i=1,#keys do box:Manual(keys:sub(i,i)) end end
@@ -147,5 +183,45 @@ activate(temp)
 typeKeys(temp,"nihk ")
 expect(temp:GetText()=="你好","temporary chat activated by native API")
 expect(two:GetText()=="nihk","temporary chat does not mutate prior chat")
+
+-- Exact native combined bag search, not a generic EditBox or bank.
+if active then active.focus=false; active:Fire("OnEditFocusLost"); active=nil end
+local bag=BagItemSearchBox
+bag.focus=true; bag:Fire("OnEditFocusGained")
+typeKeys(bag,"moubuijx")
+expect(bag:GetText()=="moubuijx" and WowCNForeverCandidateFrame.shown,"bag manual candidate shown")
+expect((bag.writes or 0)==0 and bag.nativeFilter=="moubuijx","native search works while composing")
+typeKeys(bag," ")
+expect(bag:GetText()=="魔兽世界" and bag.nativeFilter=="魔兽世界","bag Chinese selected via native filter")
+expect(BankItemSearchBox:GetText()=="魔兽世界" and not BankItemSearchBox.hooks.OnTextChanged,"only native synchronization; bank untouched by plugin")
+bag:SetText("")
+typeKeys(bag,"nihk")
+bag.value="nih"; bag.cursor=3; bag:Fire("OnTextChanged",true)
+typeKeys(bag,"k ")
+expect(bag:GetText()=="你好" and bag.nativeFilter=="你好","bag backspace and select")
+bag.value="n"; bag.cursor=1; bag:Fire("OnTextChanged",true)
+typeKeys(bag,"ihk ")
+expect(bag:GetText()=="你好","bag select-all replace query")
+bag:SetText("")
+typeKeys(bag,"ni")
+bag.focus=false; bag:Fire("OnEditFocusLost")
+expect(not WowCNForeverCandidateFrame.shown,"bag focus loss hides candidate")
+bag.focus=true; bag:Fire("OnEditFocusGained")
+bag.shown=false; bag:Fire("OnHide")
+expect(bag.nativeHide and bag:GetText()=="" and bag.nativeFilter=="" and not WowCNForeverCandidateFrame.shown,"native hide/clear preserved")
+bag.shown=true; bag:Fire("OnShow")
+typeKeys(bag,"nihk ")
+expect(bag:GetText()=="你好","bag reopen")
+bag.focus=false; bag:Fire("OnEditFocusLost")
+bag.parent=ContainerFrame1; bag:SetText("")
+bag.focus=true; bag:Fire("OnEditFocusGained")
+typeKeys(bag,"nihk ")
+expect(bag:GetText()=="nihk ","same native frame in non-combined context passes through")
+expect(LocalOtherEditBox.hooks.OnTextChanged==nil,"still no generic hook")
+bag.focus=false; bag:Fire("OnEditFocusLost")
+activate(one); one:SetText("")
+typeKeys(one,"womfyiqiqudafubf ")
+expect(one:GetText()=="我们一起去打副本" and not WowCNForeverCandidateFrame.shown,"chat whole sentence after bag")
+
 for key in pairs(WowCNForeverSettings) do expect(key=="scheme" or key=="enabled","settings contains no user text") end
 print(string.format("chat adapter (%s): %d assertions PASS",ChatFrameUtil and "ChatFrameUtil" or "ChatEdit",count))
